@@ -52,7 +52,7 @@ function excelDate(string $value, bool $isSerial, bool $date1904): string
         ? sprintf('%02d/%02d/%04d', $day, $month, $year) : $value;
 }
 
-function workbookRows(string $path): array
+function workbookRows(string $path, array $fields = FIELDS): array
 {
     $zip = new ZipArchive();
     if ($zip->open($path, ZipArchive::RDONLY) !== true) {
@@ -100,12 +100,12 @@ function workbookRows(string $path): array
         $date1904 = in_array((string) $book->workbookPr['date1904'], ['true', '1'], true);
         foreach ($targets as $target) {
             $sheet = workbookPart($zip, $target);
-            $result = readMaterialSheet($sheet, $strings, $styles, $formats, $date1904);
+            $result = readMaterialSheet($sheet, $strings, $styles, $formats, $date1904, $fields);
             if ($result !== null) {
                 return $result;
             }
         }
-        throw new DomainException('Không tìm thấy trang tính có đủ tám tiêu đề theo mẫu.');
+        throw new DomainException('Không tìm thấy trang tính có đủ tiêu đề theo mẫu.');
     } finally {
         $zip->close();
     }
@@ -116,9 +116,9 @@ function headerKey(string $value): string
     return mb_strtoupper(trim(preg_replace('/\s+/u', ' ', $value)));
 }
 
-function readMaterialSheet(SimpleXMLElement $sheet, array $strings, array $styles, array $formats, bool $date1904): ?array
+function readMaterialSheet(SimpleXMLElement $sheet, array $strings, array $styles, array $formats, bool $date1904, array $fields): ?array
 {
-    $headers = array_map('headerKey', FIELDS);
+    $headers = array_map('headerKey', $fields);
     $columns = [];
     $rows = [];
     $skipped = 0;
@@ -154,11 +154,11 @@ function readMaterialSheet(SimpleXMLElement $sheet, array $strings, array $style
                         || preg_match('/[dy]/i', preg_replace('/"[^"]*"|\\\\.|\[[^\]]*\]/', '', $format));
                     $value = excelDate(trim($value), $numeric && $dateStyle, $date1904);
                 }
-                if ($numeric && ($column === $columns['code'] || $column === $columns['lot'])
+                if ($numeric && in_array($column, [$columns['lvf'], $columns['lot'], $columns['code'] ?? null], true)
                     && ctype_digit($value) && preg_match('/^0{2,}$/D', $format)) {
                     $value = str_pad($value, strlen($format), '0', STR_PAD_LEFT);
                 }
-                if ($numeric && in_array($column, [$columns['viscosity'], $columns['yi'], $columns['quantity']], true)
+                if ($numeric && in_array($column, [$columns['viscosity'], $columns['quantity'], $columns['yi'] ?? null], true)
                     && is_finite((float) $raw)) {
                     // Excel displays at most 15 significant digits.
                     $value = sprintf('%.15H', (float) $raw);
@@ -183,7 +183,7 @@ function readMaterialSheet(SimpleXMLElement $sheet, array $strings, array $style
             $categoryEnd = $merges[$categoryColumn][$number];
         }
         $values = array_map(static fn(string $column): string => $cells[$column] ?? '', $columns);
-        if ($values['code'] === '' && $values['lot'] === '') {
+        if ($values['lot'] === '' && ($values['code'] ?? $values['lvf']) === '') {
             $skipped += (int) (bool) array_filter($values, static fn(string $value): bool => $value !== '');
             continue;
         }
@@ -252,7 +252,7 @@ function writeExcelRow(XMLWriter $sheet, array $row, int $number): void
     foreach ($row as $field => $value) {
         $sheet->startElement('c');
         $sheet->writeAttribute('r', $column++ . $number);
-        if (in_array($field, ['viscosity', 'yi', 'quantity'], true) && is_numeric($value)
+        if (in_array($field, ['viscosity', 'quantity'], true) && is_numeric($value)
             && is_finite((float) $value) && sprintf('%.15H', (float) $value) === $value) {
             $sheet->writeElement('v', $value);
         } else {

@@ -40,11 +40,21 @@ function icon(string $name): string
     return '<svg class="icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' . $paths[$name] . '</svg>';
 }
 
+$keyword = mb_substr(queryText('q'), 0, 200);
+$exact = $keyword !== '' && queryText('exact') === '1';
+$includeUsed = queryText('used') === '1';
+$showUsed = ['used' => $includeUsed ? '1' : ''];
+$context = ['q' => $keyword, 'exact' => $exact ? '1' : ''] + $showUsed;
+$fragment = queryText('fragment') === '1';
+
 session_start(['cookie_httponly' => true, 'cookie_samesite' => 'Lax', 'cookie_secure' => !empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off']);
 $_SESSION['csrf'] ??= bin2hex(random_bytes(32));
 $csrf = $_SESSION['csrf'];
 $notice = $_SESSION['notice'] ?? null;
-unset($_SESSION['notice']);
+$manualValues = $_SESSION['manual_values'] ?? [];
+if (!$fragment) {
+    unset($_SESSION['notice'], $_SESSION['manual_values']);
+}
 session_write_close();
 
 try {
@@ -57,50 +67,91 @@ try {
 }
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    $action = $_POST['action'] ?? 'import';
+    $updatingStatus = $action === 'hide' || $action === 'restore';
+    $returnTo = $updatingStatus ? pageUrl($context + ['page' => queryText('page')]) : '';
     try {
         $submittedToken = $_POST['csrf'] ?? '';
         if (!is_string($submittedToken) || !hash_equals($csrf, $submittedToken)) {
             throw new DomainException('Phiên làm việc đã hết hạn. Vui lòng thử lại.');
         }
-        $upload = $_FILES['workbook'] ?? null;
-        if (!is_array($upload) || ($upload['error'] ?? null) !== UPLOAD_ERR_OK) {
-            throw new DomainException('Không nhận được tệp. Hãy kiểm tra dung lượng và chọn lại tệp Excel.');
-        }
-        if ($upload['size'] > 10 * 1024 * 1024 || strtolower(pathinfo($upload['name'], PATHINFO_EXTENSION)) !== 'xlsx') {
-            throw new DomainException('Chọn tệp .xlsx có dung lượng tối đa 10 MB.');
-        }
-        [$records, $skipped] = workbookRows($upload['tmp_name']);
-        if (!$records) {
-            throw new DomainException('Tệp chưa có dòng dữ liệu chứa mã linh kiện hoặc LOT NO.');
-        }
-        $added = importMaterials($db, $records);
-        $existing = count($records) - $added;
-        $message = "Đã thêm $added dòng. $existing dòng đã có trong dữ liệu.";
-        if ($skipped) {
-            $message .= " Bỏ qua $skipped dòng thiếu cả mã linh kiện và LOT NO.";
+        if ($updatingStatus) {
+            if ($action === 'hide' && ($_POST['confirmed'] ?? '') !== '1') {
+                throw new DomainException('Hãy xác nhận trước khi đánh dấu lô đã dùng hết.');
+            }
+            $isGroup = ($_POST['scope'] ?? '') === 'lvf' && $keyword !== '';
+            $ids = $_POST['ids'] ?? [$_POST['id'] ?? ''];
+            if (!$isGroup) {
+                if (!is_array($ids) || !$ids || count($ids) > 500) {
+                    throw new DomainException('Chọn từ 1 đến 500 lô cần cập nhật.');
+                }
+                $ids = filter_var_array($ids, FILTER_VALIDATE_INT, false);
+                if (array_filter($ids, static fn($id): bool => !is_int($id) || $id < 1)) {
+                    throw new DomainException('Danh sách lô cần cập nhật không hợp lệ.');
+                }
+            }
+            $changed = setMaterialUsed($db, $action === 'hide' ? 1 : 0, $isGroup ? $keyword : '', $isGroup ? [] : $ids);
+            $message = match (true) {
+                $changed === 0 => 'Không có dòng nào cần cập nhật.',
+                $action === 'hide' => "Đã ẩn $changed dòng thuộc các lô đã dùng hết.",
+                default => 'Đã khôi phục hiển thị lô.',
+            };
+        } elseif ($action === 'add') {
+            $manualValues = [];
+            foreach (FIELDS as $key => $label) {
+                $value = $_POST[$key] ?? '';
+                $manualValues[$key] = is_string($value) ? trim($value) : '';
+            }
+            $record = manualMaterial($manualValues);
+            $added = importMaterials($db, [array_values($record)]);
+            $message = $added ? 'Đã lưu lô mới.' : 'Dòng dữ liệu này đã có.';
+            $status = $db->prepare('SELECT used FROM materials WHERE lvf = ? AND lot = ? LIMIT 1');
+            $status->execute([$record['lvf'], $record['lot']]);
+            $returnTo = pageUrl(['q' => $record['lot'], 'exact' => '1', 'used' => $status->fetchColumn() ? '1' : '']);
+            $manualValues = [];
+        } else {
+            $upload = $_FILES['workbook'] ?? null;
+            if (!is_array($upload) || ($upload['error'] ?? null) !== UPLOAD_ERR_OK) {
+                throw new DomainException('Không nhận được tệp. Hãy kiểm tra dung lượng và chọn lại tệp Excel.');
+            }
+            if ($upload['size'] > 10 * 1024 * 1024 || strtolower(pathinfo($upload['name'], PATHINFO_EXTENSION)) !== 'xlsx') {
+                throw new DomainException('Chọn tệp .xlsx có dung lượng tối đa 10 MB.');
+            }
+            [$records, $skipped] = workbookRows($upload['tmp_name']);
+            if (!$records) {
+                throw new DomainException('Tệp chưa có dòng dữ liệu chứa LVF hoặc LOT NO.');
+            }
+            $added = importMaterials($db, $records);
+            $existing = count($records) - $added;
+            $message = "Đã thêm $added dòng. $existing dòng đã có trong dữ liệu.";
+            if ($skipped) {
+                $message .= " Bỏ qua $skipped dòng thiếu cả LVF và LOT NO.";
+            }
         }
         $notice = ['success', $message];
     } catch (DomainException $error) {
         $notice = ['error', $error->getMessage()];
     } catch (Throwable $error) {
         error_log((string) $error);
-        $notice = ['error', 'Không thể nhập tệp lúc này. Vui lòng thử lại.'];
+        $notice = ['error', 'Không thể lưu thay đổi lúc này. Vui lòng thử lại.'];
     }
     session_start();
     $_SESSION['notice'] = $notice;
+    if ($action === 'add' && $notice[0] === 'error') {
+        $_SESSION['manual_values'] = $manualValues;
+        $returnTo = pageUrl($context + ['entry' => '1']);
+    }
     session_write_close();
-    header('Location: ./', true, 303);
+    header('Location: ./' . $returnTo, true, 303);
     exit;
 }
 
-$keyword = mb_substr(queryText('q'), 0, 200);
-$exact = $keyword !== '' && queryText('exact') === '1';
-$context = ['q' => $keyword, 'exact' => $exact ? '1' : ''];
-[$where, $params] = materialFilter($keyword, $exact);
-$selection = 'SELECT ' . implode(', ', array_keys(FIELDS)) . " FROM materials $where ORDER BY rowid DESC";
+[$where, $params] = materialFilter($keyword, $exact, $includeUsed);
+$columns = implode(', ', array_keys(FIELDS));
+$order = 'ORDER BY rowid DESC';
 
 if (queryText('export') === '1') {
-    $statement = $db->prepare($selection);
+    $statement = $db->prepare("SELECT $columns FROM materials $where $order");
     $statement->execute($params);
     sendWorkbook($statement);
     exit;
@@ -113,10 +164,20 @@ $pageSize = 15;
 $pageCount = max(1, (int) ceil($total / $pageSize));
 $page = max(1, min($pageCount, (int) queryText('page')));
 $offset = ($page - 1) * $pageSize;
-$statement = $db->prepare("$selection LIMIT $pageSize OFFSET $offset");
+$statement = $db->prepare("SELECT rowid AS id, used, $columns FROM materials $where $order LIMIT $pageSize OFFSET $offset");
 $statement->execute($params);
 $materials = $statement->fetchAll();
 $formattedTotal = number_format($total, 0, ',', '.');
+$lvfStatusCounts = [];
+if ($keyword !== '') {
+    $statement = $db->prepare('SELECT used, COUNT(*) FROM materials WHERE lvf = ? GROUP BY used');
+    $statement->execute([$keyword]);
+    $lvfStatusCounts = $statement->fetchAll(PDO::FETCH_KEY_PAIR);
+}
+if ($fragment) {
+    require __DIR__ . '/results.php';
+    exit;
+}
 ?>
 <!doctype html>
 <html lang="vi">
@@ -125,8 +186,8 @@ $formattedTotal = number_format($total, 0, ',', '.');
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="theme-color" content="#f5f7f5">
     <title>Tra cứu độ nhớt NVL</title>
-    <link rel="stylesheet" href="style.css">
-    <script src="app.js" defer></script>
+    <link rel="stylesheet" href="style.css?v=<?= (int) filemtime(__DIR__ . '/style.css') ?>">
+    <script src="app.js?v=<?= (int) filemtime(__DIR__ . '/app.js') ?>" defer></script>
 </head>
 <body>
     <header class="topbar">
@@ -135,121 +196,100 @@ $formattedTotal = number_format($total, 0, ',', '.');
                 <span class="brand-mark"><?= icon('logo') ?></span>
                 <span>Độ nhớt NVL</span>
             </a>
-            <a href="#import-file" class="button button-outline" id="open-import"><?= icon('upload') ?> Nhập Excel</a>
+            <a href="#entry-panel" class="button button-outline" id="open-import">Thêm dữ liệu</a>
         </div>
     </header>
     <main class="shell workspace">
         <section class="lookup" aria-labelledby="lookup-title">
-            <div class="lookup-copy">
-                <h1 id="lookup-title">Tra cứu độ nhớt <span>nguyên vật liệu</span></h1>
-                <p>Tìm theo mã linh kiện hoặc LOT NO để xem thông tin từng lô.</p>
-            </div>
+            <h1 id="lookup-title">Tra cứu độ nhớt</h1>
             <form class="lookup-form" method="get" action="./" id="lookup-form">
-                <label for="keyword">Mã linh kiện hoặc LOT NO</label>
+                <label class="visually-hidden" for="keyword">LOT NO hoặc LVF</label>
                 <div class="lookup-controls">
                     <div class="search-input">
                         <?= icon('search') ?>
                         <input id="keyword" name="q" type="search" maxlength="200" autocomplete="off" autocapitalize="off"
-                            enterkeyhint="search" placeholder="Nhập hoặc quét mã" value="<?= h($keyword) ?>">
+                            spellcheck="false" enterkeyhint="search" placeholder="Nhập LOT NO hoặc LVF" value="<?= h($keyword) ?>">
                         <input id="exact" name="exact" type="hidden" value="<?= $exact ? '1' : '' ?>">
+                        <input id="used" name="used" type="hidden" value="<?= $includeUsed ? '1' : '' ?>">
                     </div>
-                    <button class="button button-search" type="submit">Tra cứu</button>
+                    <button id="submit-search" class="button button-outline" type="submit">Tra cứu</button>
                     <button class="button button-scan" type="button" id="open-scan"><?= icon('scan') ?> Quét mã</button>
                 </div>
             </form>
         </section>
 
-        <?php if ($notice): ?>
+        <?php if ($notice && queryText('entry') !== '1'): ?>
             <p class="notice <?= h($notice[0]) ?>" role="status"><?= h($notice[1]) ?></p>
         <?php endif; ?>
+        <p class="notice error" id="search-error" role="status" hidden>Không thể tải kết quả. <button type="button" id="retry-search">Thử lại</button></p>
 
-        <section class="results" aria-labelledby="results-title">
-            <div class="results-header">
-                <div>
-                    <h2 id="results-title"><?= $keyword === '' ? 'Danh sách nguyên vật liệu' : 'Kết quả tra cứu' ?></h2>
-                    <p><?= h($formattedTotal) ?> dòng<?php if ($keyword !== ''): ?> cho <strong>“<?= h($keyword) ?>”</strong> <a href="./">Xóa bộ lọc</a><?php endif; ?></p>
-                </div>
-                <a class="button button-outline" href="<?= h(pageUrl($context + ['export' => '1'])) ?>"><?= icon('download') ?> Xuất Excel</a>
-            </div>
+        <div id="results-container" aria-live="polite">
+            <?php require __DIR__ . "/results.php"; ?>
+        </div>
 
-            <?php if ($materials): ?>
-                <div class="table-wrap">
-                    <table>
-                        <thead>
-                            <tr>
-                                <?php foreach (FIELDS as $key => $label): ?>
-                                    <th scope="col" class="field-<?= h($key) ?>"><?= h($label) ?></th>
-                                <?php endforeach; ?>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            <?php foreach ($materials as $material): ?>
-                                <tr>
-                                    <?php foreach ($material as $key => $value): ?>
-                                        <td class="field-<?= h($key) ?>">
-                                            <span class="mobile-label" aria-hidden="true"><?= h(FIELDS[$key]) ?></span>
-                                            <span class="<?= $value === '' ? 'empty-value' : 'value' ?>"><?= $value === '' ? '—' : h($value) ?></span>
-                                        </td>
-                                    <?php endforeach; ?>
-                                </tr>
-                            <?php endforeach; ?>
-                        </tbody>
-                    </table>
+        <dialog id="confirm-used" aria-labelledby="confirm-used-title" aria-describedby="confirm-used-description">
+            <form method="dialog">
+                <h2 id="confirm-used-title">Đánh dấu đã dùng hết?</h2>
+                <p id="confirm-used-description"></p>
+                <div class="dialog-actions">
+                    <button class="button button-outline" value="cancel" autofocus>Hủy</button>
+                    <button class="button button-primary" value="confirm">Xác nhận</button>
                 </div>
-                <div class="results-footer">
-                    <span>Dòng <?= number_format($offset + 1, 0, ',', '.') ?>–<?= number_format($offset + count($materials), 0, ',', '.') ?> / <?= h($formattedTotal) ?></span>
-                    <?php if ($pageCount > 1): ?>
-                        <nav class="pagination" aria-label="Phân trang">
-                            <?php if ($page > 1): ?>
-                                <a class="button page-button previous" href="<?= h(pageUrl($context + ['page' => $page - 1])) ?>" aria-label="Trang trước"><?= icon('chevron') ?></a>
-                            <?php endif; ?>
-                            <span>Trang <?= $page ?> / <?= $pageCount ?></span>
-                            <?php if ($page < $pageCount): ?>
-                                <a class="button page-button" href="<?= h(pageUrl($context + ['page' => $page + 1])) ?>" aria-label="Trang sau"><?= icon('chevron') ?></a>
-                            <?php endif; ?>
-                        </nav>
-                    <?php endif; ?>
-                </div>
-            <?php else: ?>
-                <div class="empty-state">
-                    <?= icon($keyword === '' ? 'list' : 'search') ?>
-                    <strong><?= $keyword === '' ? 'Chưa có dữ liệu' : 'Không tìm thấy mã phù hợp' ?></strong>
-                    <p><?= $keyword === '' ? 'Nhập tệp Excel để thêm dữ liệu nguyên vật liệu.' : 'Kiểm tra mã linh kiện, LOT NO hoặc thử tra cứu một phần mã.' ?></p>
-                    <?php if ($exact): ?>
-                        <a class="button button-outline" href="<?= h(pageUrl(['q' => $keyword])) ?>">Tìm theo một phần mã</a>
-                    <?php endif; ?>
-                </div>
-            <?php endif; ?>
-        </section>
+            </form>
+        </dialog>
 
         <dialog id="scan-dialog" aria-labelledby="scan-title">
             <div class="dialog-title">
                 <h2 id="scan-title">Quét mã</h2>
                 <form method="dialog"><button class="icon-button" aria-label="Đóng"><?= icon('close') ?></button></form>
             </div>
-            <p id="scan-status" role="status">Đưa mã vạch hoặc mã QR vào giữa khung hình.</p>
+            <p id="scan-status" role="status">Đưa mã vạch vào khung. Kết quả sẽ tự hiển thị.</p>
             <div class="video-frame" hidden>
                 <video id="scan-video" autoplay playsinline muted></video>
                 <div class="scan-target" aria-hidden="true"></div>
             </div>
-            <label class="file-label" for="scan-image">Hoặc chọn ảnh có mã</label>
-            <input type="file" id="scan-image" accept="image/*">
+            <div class="scan-actions">
+                <button class="button button-outline" id="scan-retry" type="button" hidden>Mở lại camera</button>
+                <button class="button button-outline" id="scan-torch" type="button" aria-pressed="false" hidden>Bật đèn</button>
+                <label class="button button-outline scan-file scan-capture">Chụp mã <input type="file" id="scan-capture" accept="image/*" capture="environment"></label>
+                <label class="button button-outline scan-file">Chọn ảnh <input type="file" id="scan-image" accept="image/*"></label>
+            </div>
         </dialog>
 
-        <section class="upload-panel" id="import-file" aria-labelledby="import-title">
+        <section class="upload-panel" id="entry-panel" aria-labelledby="import-title">
             <div class="dialog-title">
-                <h2 id="import-title">Nhập dữ liệu Excel</h2>
+                <h2 id="import-title">Thêm dữ liệu</h2>
                 <button class="icon-button" id="close-import" type="button" aria-label="Đóng" hidden><?= icon('close') ?></button>
             </div>
-            <p>Chọn tệp .xlsx có đủ tám cột theo mẫu. Các dòng đã nhập sẽ được nhận diện khi tải lại cùng tệp.</p>
-            <form action="./" method="post" enctype="multipart/form-data" class="import-form">
+            <?php if ($notice && queryText('entry') === '1'): ?>
+                <p class="notice error" role="alert"><?= h($notice[1]) ?></p>
+            <?php endif; ?>
+            <form action="<?= h(pageUrl($context)) ?>" method="post" class="entry-form" id="entry-form">
                 <input type="hidden" name="csrf" value="<?= h($csrf) ?>">
-                <label class="file-label" for="workbook">Tệp dữ liệu Excel</label>
-                <input type="file" id="workbook" name="workbook" accept=".xlsx" required>
-                <button class="button button-primary" type="submit"><?= icon('upload') ?> Nhập dữ liệu</button>
+                <?php foreach (['lot', 'viscosity', 'lvf', 'category', 'received', 'quantity'] as $key): ?>
+                    <?php $required = in_array($key, ['lot', 'viscosity'], true); ?>
+                    <label for="entry-<?= $key ?>"><?= h(FIELDS[$key]) ?><?= $required ? ' *' : '' ?>
+                        <input id="entry-<?= $key ?>" name="<?= $key ?>" type="<?= $key === 'received' ? 'date' : 'text' ?>"
+                            value="<?= h($manualValues[$key] ?? '') ?>" maxlength="200" <?= $required ? 'required' : '' ?>
+                            <?= $key === 'quantity' ? 'inputmode="decimal"' : '' ?> autocomplete="off">
+                    </label>
+                <?php endforeach; ?>
             </form>
+            <details class="excel-options">
+                <summary>Nhập từ Excel</summary>
+                <form action="./" method="post" enctype="multipart/form-data" class="import-form">
+                    <input type="hidden" name="csrf" value="<?= h($csrf) ?>">
+                    <label class="file-label" for="workbook">Tệp dữ liệu .xlsx</label>
+                    <input type="file" id="workbook" name="workbook" accept=".xlsx" required>
+                    <button class="button button-primary" name="action" value="import"><?= icon('upload') ?> Nhập Excel</button>
+                </form>
+            </details>
+            <div class="entry-actions">
+                <span>* Bắt buộc</span>
+                <button class="button button-primary" form="entry-form" name="action" value="add">Lưu lô</button>
+            </div>
         </section>
-        <dialog id="import-dialog" aria-labelledby="import-title"></dialog>
+        <dialog class="entry-drawer" id="import-dialog" aria-labelledby="import-title"></dialog>
     </main>
 </body>
 </html>
