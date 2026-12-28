@@ -79,7 +79,7 @@ function workbookRows(string $path, array $fields = FIELDS): array
         $styles = [];
         $styleBook = workbookPart($zip, 'xl/styles.xml', true);
         if ($styleBook !== null) {
-            foreach ($styleBook->numFmts->numFmt as $format) {
+            foreach (($styleBook->numFmts->numFmt ?? []) as $format) {
                 $formats[(int) $format['numFmtId']] = (string) $format['formatCode'];
             }
             foreach ($styleBook->cellXfs->xf as $style) {
@@ -123,7 +123,7 @@ function readMaterialSheet(SimpleXMLElement $sheet, array $strings, array $style
     $rows = [];
     $skipped = 0;
     $merges = [];
-    foreach ($sheet->mergeCells->mergeCell as $merge) {
+    foreach (($sheet->mergeCells->mergeCell ?? []) as $merge) {
         if (preg_match('/^([A-Z]+)(\d+):\1(\d+)$/D', (string) $merge['ref'], $parts)) {
             $merges[$parts[1]][(int) $parts[2]] = (int) $parts[3];
         }
@@ -198,7 +198,7 @@ function readMaterialSheet(SimpleXMLElement $sheet, array $strings, array $style
     return $columns ? [$rows, $skipped] : null;
 }
 
-function sendWorkbook(iterable $rows): void
+function sendWorkbook(iterable $rows, string $filename = 'do-nhot-nvl.xlsx'): void
 {
     $file = tempnam(sys_get_temp_dir(), 'viscosity_');
     if ($file === false) {
@@ -236,7 +236,7 @@ function sendWorkbook(iterable $rows): void
             throw new RuntimeException('Cannot save Excel archive.');
         }
         header('Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-        header('Content-Disposition: attachment; filename="do-nhot-nvl.xlsx"');
+        header('Content-Disposition: attachment; filename="' . $filename . '"');
         header('Content-Length: ' . filesize($file));
         readfile($file);
     } finally {

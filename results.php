@@ -12,29 +12,31 @@ $tableFields = ['lot' => FIELDS['lot'], 'viscosity' => FIELDS['viscosity']] + FI
             <h2 id="results-title"><?= $keyword === '' ? 'Danh sách nguyên vật liệu' : 'Kết quả tra cứu' ?></h2>
             <p><?= h($formattedTotal) ?> dòng<?php if ($keyword !== ''): ?> cho <strong>“<?= h($keyword) ?>”</strong> <a href="<?= h(pageUrl($showUsed)) ?>" data-results-link>Xóa bộ lọc</a><?php endif; ?></p>
         </div>
-        <details class="results-options">
-            <summary class="button button-outline">Tùy chọn</summary>
-            <div class="options-panel">
-                <a class="button button-outline" href="<?= h(pageUrl($context + ['export' => '1'])) ?>"><?= icon('download') ?> Xuất Excel</a>
-                <a class="button button-outline" id="toggle-used" data-results-link
-                    href="<?= h(pageUrl(['used' => $includeUsed ? '' : '1'] + $context)) ?>">
-                    <?= $includeUsed ? 'Ẩn lô đã dùng hết' : 'Hiện cả lô đã dùng hết' ?>
-                </a>
-                <?php if ($lvfStatusCounts): ?>
-                    <form class="lvf-actions" method="post" action="<?= h($statusUrl) ?>"
-                        data-lot-confirm="<?= h('toàn bộ lô thuộc LVF ' . $keyword) ?>">
-                        <input type="hidden" name="csrf" value="<?= h($csrf) ?>">
-                        <input type="hidden" name="scope" value="lvf">
-                        <?php if (!empty($lvfStatusCounts[0])): ?>
-                            <button class="button button-outline" name="action" value="hide">Đánh dấu hết cả LVF <?= h($keyword) ?></button>
-                        <?php endif; ?>
-                        <?php if ($includeUsed && !empty($lvfStatusCounts[1])): ?>
-                            <button class="button button-outline" name="action" value="restore">Khôi phục cả LVF <?= h($keyword) ?></button>
-                        <?php endif; ?>
-                    </form>
-                <?php endif; ?>
-            </div>
-        </details>
+        <div class="results-actions">
+            <a class="button button-outline" href="<?= h(pageUrl($context + ['export' => '1'])) ?>" download><?= icon('download') ?> Tải Excel</a>
+            <details class="results-options">
+                <summary class="button button-outline">Tùy chọn</summary>
+                <div class="options-panel">
+                    <a class="button button-outline" id="toggle-used" data-results-link
+                        href="<?= h(pageUrl(['used' => $includeUsed ? '' : '1'] + $context)) ?>">
+                        <?= $includeUsed ? 'Ẩn lô đã dùng hết' : 'Hiện cả lô đã dùng hết' ?>
+                    </a>
+                    <?php if ($lvfStatusCounts): ?>
+                        <form class="lvf-actions" method="post" action="<?= h($statusUrl) ?>"
+                            data-lot-confirm="<?= h('toàn bộ lô thuộc LVF ' . $keyword) ?>">
+                            <input type="hidden" name="csrf" value="<?= h($csrf) ?>">
+                            <input type="hidden" name="scope" value="lvf">
+                            <?php if (!empty($lvfStatusCounts[0])): ?>
+                                <button class="button button-outline" name="action" value="hide">Đánh dấu hết cả LVF <?= h($keyword) ?></button>
+                            <?php endif; ?>
+                            <?php if ($includeUsed && !empty($lvfStatusCounts[1])): ?>
+                                <button class="button button-outline" name="action" value="restore">Khôi phục cả LVF <?= h($keyword) ?></button>
+                            <?php endif; ?>
+                        </form>
+                    <?php endif; ?>
+                </div>
+            </details>
+        </div>
     </div>
 
     <form id="bulk-lots" class="bulk-lots" method="post" action="<?= h($statusUrl) ?>" hidden>

@@ -47,6 +47,11 @@ $showUsed = ['used' => $includeUsed ? '1' : ''];
 $context = ['q' => $keyword, 'exact' => $exact ? '1' : ''] + $showUsed;
 $fragment = queryText('fragment') === '1';
 
+if ($_SERVER['REQUEST_METHOD'] === 'GET' && queryText('template') === '1') {
+    sendWorkbook([], 'mau-nhap-do-nhot-nvl.xlsx');
+    exit;
+}
+
 session_start(['cookie_httponly' => true, 'cookie_samesite' => 'Lax', 'cookie_secure' => !empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off']);
 $_SESSION['csrf'] ??= bin2hex(random_bytes(32));
 $csrf = $_SESSION['csrf'];
@@ -277,6 +282,11 @@ if ($fragment) {
             </form>
             <details class="excel-options">
                 <summary>Nhập từ Excel</summary>
+                <p>Điền dữ liệu dưới hàng tiêu đề của file mẫu.</p>
+                <div class="excel-downloads">
+                    <a class="button button-outline" href="?template=1" download><?= icon('download') ?> Tải file mẫu Excel</a>
+                    <a class="button button-outline" href="?export=1" download><?= icon('download') ?> Tải dữ liệu Excel</a>
+                </div>
                 <form action="./" method="post" enctype="multipart/form-data" class="import-form">
                     <input type="hidden" name="csrf" value="<?= h($csrf) ?>">
                     <label class="file-label" for="workbook">Tệp dữ liệu .xlsx</label>

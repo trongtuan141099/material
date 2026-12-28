@@ -25,9 +25,10 @@
 
 - Chọn **Thêm dữ liệu** để mở bảng nhập trượt từ cạnh phải. LOT NO và độ nhớt là hai trường bắt buộc.
 - Trong **Thêm dữ liệu**, mở **Nhập từ Excel** để tải tệp `.xlsx` có sáu tiêu đề ở một hàng gồm Ngày nhập kho, Chủng loại, LVF, LOT NO, Độ nhớt và Số lượng. Ứng dụng ưu tiên tab `DOT NHOT NVL`, sau đó tìm trang tính đầu tiên có đủ cột.
+- Bấm **Tải file mẫu Excel** để lấy tệp trống có sẵn sáu tiêu đề. Nhập dữ liệu từ dòng thứ hai, rồi chọn lại tệp để tải lên.
 - Ứng dụng điền chủng loại theo vùng ô gộp và chuẩn hóa các ngày nhận diện được thành `dd/mm/yyyy`. Các ô trống được giữ lại. Dòng phải có LVF hoặc LOT NO.
 - Nhập lại cùng dữ liệu sẽ giữ nguyên số dòng. Hai dòng cùng LVF và LOT NO nhưng khác dữ liệu ở các cột còn lại được lưu thành hai dòng. Một dòng mới thuộc lô đã dùng hết sẽ kế thừa trạng thái của lô.
-- Nút **Xuất Excel** tải tất cả kết quả của bộ lọc hiện tại, gồm sáu cột nghiệp vụ. LVF và LOT NO được xuất dưới dạng văn bản để giữ số 0 ở đầu. Để xuất cả lô đã dùng hết, bật hiển thị trước khi xuất.
+- Nút **Tải Excel** trên bảng kết quả tải tất cả các dòng khớp bộ lọc hiện tại. Nút **Tải dữ liệu Excel** trong **Nhập từ Excel** tải toàn bộ lô đang hiển thị mặc định. Để tải cả lô đã dùng hết, bật hiển thị trên bảng rồi bấm **Tải Excel**. LVF và LOT NO được xuất dưới dạng văn bản để giữ số 0 ở đầu.
 - Với tệp gần 10 MB, đặt `upload_max_filesize` từ `10M` và `post_max_size` lớn hơn, chẳng hạn `12M`, trong cấu hình PHP.
 
 Khi nâng cấp từ phiên bản dùng mã linh kiện, ứng dụng giữ bảng `materials_before_lvf` làm bản sao và đối chiếu LVF với `DO NHOT NVL.xlsx`. Dòng không khớp với dữ liệu nguồn sẽ để trống LVF.
