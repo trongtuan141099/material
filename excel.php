@@ -5,16 +5,34 @@ const SHEET_NS = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
 const REL_NS = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
 const PACKAGE_REL_NS = 'http://schemas.openxmlformats.org/package/2006/relationships';
 
-function workbookPart(ZipArchive $zip, string $name, bool $optional = false): ?SimpleXMLElement
+function excelArchiveTemp(): string
 {
-    $part = $zip->statName($name);
-    if ($part === false && $optional) {
+    $file = @tempnam(__DIR__ . '/storage', 'excel_');
+    if ($file === false) {
+        throw new DomainException('Không tạo được tệp Excel tạm. Hãy cấp quyền ghi cho PHP trong thư mục storage.');
+    }
+    return $file;
+}
+
+function workbookPart(ZipArchive|PharData $zip, string $name, bool $optional = false): ?SimpleXMLElement
+{
+    if ($zip instanceof ZipArchive) {
+        $part = $zip->statName($name);
+        $size = $part === false ? null : $part['size'];
+    } else {
+        $size = isset($zip[$name]) ? $zip[$name]->getSize() : null;
+    }
+    if ($size === null && $optional) {
         return null;
     }
-    if ($part === false || $part['size'] > 32 * 1024 * 1024) {
+    if ($size === null || $size > 32 * 1024 * 1024) {
         throw new DomainException('Tệp Excel thiếu dữ liệu hoặc có trang tính quá lớn.');
     }
-    $contents = $zip->getFromName($name);
+    try {
+        $contents = $zip instanceof ZipArchive ? $zip->getFromName($name) : $zip[$name]->getContent();
+    } catch (RuntimeException $error) {
+        throw new DomainException('Host không giải nén được tệp Excel. Hãy bật PHP extension zip hoặc kiểm tra quyền thư mục tạm.', 0, $error);
+    }
     $xml = $contents === false ? false : @simplexml_load_string($contents, SimpleXMLElement::class, LIBXML_NONET);
     if ($xml === false) {
         throw new DomainException('Không đọc được cấu trúc tệp Excel.');
@@ -54,11 +72,34 @@ function excelDate(string $value, bool $isSerial, bool $date1904): string
 
 function workbookRows(string $path, array $fields = FIELDS): array
 {
-    $zip = new ZipArchive();
-    if ($zip->open($path, ZipArchive::RDONLY) !== true) {
-        throw new DomainException('Chọn tệp Excel .xlsx hợp lệ.');
+    if (!function_exists('simplexml_load_string')) {
+        throw new DomainException('Cần bật PHP extension simplexml để nhập Excel.');
     }
+    $zip = null;
+    $temp = null;
     try {
+        if (class_exists('ZipArchive')) {
+            $archive = new ZipArchive();
+            if ($archive->open($path, ZipArchive::RDONLY) !== true) {
+                throw new DomainException('Chọn tệp Excel .xlsx hợp lệ.');
+            }
+            $zip = $archive;
+        } elseif (class_exists('PharData')) {
+            if (@file_get_contents($path, false, null, 0, 4) !== "PK\x03\x04") {
+                throw new DomainException('Chọn tệp Excel .xlsx hợp lệ.');
+            }
+            $temp = excelArchiveTemp();
+            if (!@copy($path, $temp . '.zip')) {
+                throw new DomainException('Không sao chép được tệp Excel vào thư mục tạm.');
+            }
+            try {
+                $zip = new PharData($temp . '.zip');
+            } catch (Exception $error) {
+                throw new DomainException('Không đọc được tệp Excel .xlsx. Hãy kiểm tra tệp hoặc bật PHP extension zip.', 0, $error);
+            }
+        } else {
+            throw new DomainException('Cần bật PHP extension zip để nhập Excel.');
+        }
         $book = workbookPart($zip, 'xl/workbook.xml');
         $rels = workbookPart($zip, 'xl/_rels/workbook.xml.rels');
         $sheets = [];
@@ -107,7 +148,14 @@ function workbookRows(string $path, array $fields = FIELDS): array
         }
         throw new DomainException('Không tìm thấy trang tính có đủ tiêu đề theo mẫu.');
     } finally {
-        $zip->close();
+        if ($zip instanceof ZipArchive) {
+            $zip->close();
+        }
+        unset($zip);
+        if ($temp !== null) {
+            @unlink($temp . '.zip');
+            @unlink($temp);
+        }
     }
 }
 
@@ -200,14 +248,20 @@ function readMaterialSheet(SimpleXMLElement $sheet, array $strings, array $style
 
 function sendWorkbook(iterable $rows, string $filename = 'do-nhot-nvl.xlsx'): void
 {
-    $file = @tempnam(sys_get_temp_dir(), 'viscosity_');
-    if ($file === false) {
-        throw new RuntimeException('Cannot create export file.');
+    $native = class_exists('ZipArchive');
+    if (!$native && !class_exists('PharData')) {
+        throw new DomainException('Cần bật PHP extension zip để tải Excel.');
     }
+    $temp = excelArchiveTemp();
+    $file = $native ? $temp : $temp . '.zip';
     try {
-        $zip = new ZipArchive();
-        if ($zip->open($file, ZipArchive::OVERWRITE) !== true) {
-            throw new RuntimeException('Cannot create Excel archive.');
+        if ($native) {
+            $zip = new ZipArchive();
+            if ($zip->open($file, ZipArchive::OVERWRITE) !== true) {
+                throw new DomainException('Không tạo được tệp Excel trong thư mục storage.');
+            }
+        } else {
+            $zip = new PharData($file, 0, null, Phar::ZIP);
         }
         $zip->addFromString('[Content_Types].xml', '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
             . '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
@@ -220,21 +274,17 @@ function sendWorkbook(iterable $rows, string $filename = 'do-nhot-nvl.xlsx'): vo
             . '<sheets><sheet name="DOT NHOT NVL" sheetId="1" r:id="rId1"/></sheets></workbook>');
         $zip->addFromString('xl/_rels/workbook.xml.rels', '<Relationships xmlns="' . PACKAGE_REL_NS . '">'
             . '<Relationship Id="rId1" Type="' . REL_NS . '/worksheet" Target="worksheets/sheet1.xml"/></Relationships>');
-        $sheet = new XMLWriter();
-        $sheet->openMemory();
-        $sheet->startDocument('1.0', 'UTF-8');
-        $sheet->startElementNS(null, 'worksheet', SHEET_NS);
-        $sheet->startElement('sheetData');
+        $sheet = '<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="' . SHEET_NS . '"><sheetData>';
         $number = 1;
-        writeExcelRow($sheet, FIELDS, $number++);
+        $sheet .= excelRowXml(FIELDS, $number++);
         foreach ($rows as $row) {
-            writeExcelRow($sheet, $row, $number++);
+            $sheet .= excelRowXml($row, $number++);
         }
-        $sheet->endDocument();
-        $zip->addFromString('xl/worksheets/sheet1.xml', $sheet->outputMemory());
-        if (!@$zip->close()) {
-            throw new RuntimeException('Cannot save Excel archive.');
+        $zip->addFromString('xl/worksheets/sheet1.xml', $sheet . '</sheetData></worksheet>');
+        if ($zip instanceof ZipArchive && !@$zip->close()) {
+            throw new DomainException('Không ghi được tệp Excel. Hãy kiểm tra quyền ghi và dung lượng trống trên host.');
         }
+        unset($zip);
         $download = @fopen($file, 'rb');
         if ($download === false) {
             throw new RuntimeException('Cannot read the Excel archive.');
@@ -250,31 +300,27 @@ function sendWorkbook(iterable $rows, string $filename = 'do-nhot-nvl.xlsx'): vo
         fpassthru($download);
         fclose($download);
     } finally {
-        unlink($file);
+        @unlink($file);
+        if ($file !== $temp) {
+            @unlink($temp);
+        }
     }
 }
 
-function writeExcelRow(XMLWriter $sheet, array $row, int $number): void
+function excelRowXml(array $row, int $number): string
 {
-    $sheet->startElement('row');
-    $sheet->writeAttribute('r', (string) $number);
+    $xml = '<row r="' . $number . '">';
     $column = 'A';
     foreach ($row as $field => $value) {
-        $sheet->startElement('c');
-        $sheet->writeAttribute('r', $column++ . $number);
+        $xml .= '<c r="' . $column++ . $number . '"';
         if (in_array($field, ['viscosity', 'quantity'], true) && is_numeric($value)
             && is_finite((float) $value) && sprintf('%.15H', (float) $value) === $value) {
-            $sheet->writeElement('v', $value);
+            $xml .= '><v>' . $value . '</v></c>';
         } else {
-            $sheet->writeAttribute('t', 'inlineStr');
-            $sheet->startElement('is');
-            $sheet->startElement('t');
-            $sheet->writeAttribute('xml:space', 'preserve');
-            $sheet->text(preg_replace('/_x([0-9a-fA-F]{4})_/', '_x005F_x$1_', $value));
-            $sheet->endElement();
-            $sheet->endElement();
+            $text = preg_replace('/_x([0-9a-fA-F]{4})_/', '_x005F_x$1_', $value);
+            $xml .= ' t="inlineStr"><is><t xml:space="preserve">'
+                . htmlspecialchars($text, ENT_XML1 | ENT_SUBSTITUTE | ENT_DISALLOWED, 'UTF-8') . '</t></is></c>';
         }
-        $sheet->endElement();
     }
-    $sheet->endElement();
+    return $xml . '</row>';
 }

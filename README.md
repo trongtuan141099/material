@@ -5,7 +5,7 @@
 ## Chạy với XAMPP
 
 1. Đặt thư mục `material` trong `htdocs`, bật Apache trong XAMPP rồi mở [trang tra cứu](http://localhost/material/). Apache cần cho phép dùng `.htaccess` để chặn truy cập trực tiếp vào dữ liệu và tệp nguồn.
-2. Dùng PHP 8 trở lên với `pdo_sqlite`, `zip`, `simplexml`, `xmlwriter` và `mbstring`. Cấp quyền ghi cho thư mục `storage` và các thư mục tạm và phiên làm việc của PHP.
+2. Dùng PHP 8 trở lên với `pdo_sqlite`, `simplexml` và `mbstring`. Excel dùng `zip` hoặc phương án dự phòng `phar` với `zlib`. Cấp quyền ghi cho PHP vào cơ sở dữ liệu, thư mục `storage`, thư mục tải lên tạm và thư mục phiên làm việc.
 3. Tệp SQLite đi kèm đã có dữ liệu ban đầu. Khi sao lưu, dùng công cụ sao lưu SQLite hoặc dừng Apache trước khi sao chép tệp này.
 
 ## Tra cứu và quét mã

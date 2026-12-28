@@ -42,6 +42,6 @@ try {
         header_remove('Content-Length');
         header('Content-Type: text/plain; charset=UTF-8');
         http_response_code(500);
-        echo 'Không thể tạo tệp Excel lúc này. Vui lòng thử lại.';
+        echo $error instanceof DomainException ? $error->getMessage() : 'Không thể tạo tệp Excel lúc này. Hãy kiểm tra nhật ký lỗi PHP trên host.';
     }
 }

@@ -78,6 +78,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $updatingStatus = $action === 'hide' || $action === 'restore';
     $returnTo = $updatingStatus ? pageUrl($context + ['page' => queryText('page')]) : '';
     try {
+        if (!$_POST && !$_FILES && (int) ($_SERVER['CONTENT_LENGTH'] ?? 0) > 0) {
+            throw new DomainException('Host không nhận được dữ liệu tải lên. Hãy kiểm tra giới hạn post_max_size của PHP.');
+        }
         $submittedToken = $_POST['csrf'] ?? '';
         if (!is_string($submittedToken) || !hash_equals($csrf, $submittedToken)) {
             throw new DomainException('Phiên làm việc đã hết hạn. Vui lòng thử lại.');
@@ -118,8 +121,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $manualValues = [];
         } else {
             $upload = $_FILES['workbook'] ?? null;
-            if (!is_array($upload) || ($upload['error'] ?? null) !== UPLOAD_ERR_OK) {
-                throw new DomainException('Không nhận được tệp. Hãy kiểm tra dung lượng và chọn lại tệp Excel.');
+            $uploadError = $upload['error'] ?? UPLOAD_ERR_NO_FILE;
+            if ($uploadError !== UPLOAD_ERR_OK) {
+                throw new DomainException(match ($uploadError) {
+                    UPLOAD_ERR_INI_SIZE, UPLOAD_ERR_FORM_SIZE => 'Tệp vượt giới hạn tải lên. Hãy kiểm tra upload_max_filesize của PHP.',
+                    UPLOAD_ERR_NO_TMP_DIR, UPLOAD_ERR_CANT_WRITE => 'PHP không ghi được tệp tải lên. Hãy kiểm tra upload_tmp_dir và quyền ghi trên host.',
+                    UPLOAD_ERR_PARTIAL => 'Tệp chưa tải lên hoàn tất. Vui lòng chọn lại tệp.',
+                    default => 'Không nhận được tệp Excel. Vui lòng chọn tệp và thử lại.',
+                });
             }
             if ($upload['size'] > 10 * 1024 * 1024 || strtolower(pathinfo($upload['name'], PATHINFO_EXTENSION)) !== 'xlsx') {
                 throw new DomainException('Chọn tệp .xlsx có dung lượng tối đa 10 MB.');
@@ -137,7 +146,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
         $notice = ['success', $message];
     } catch (DomainException $error) {
+        if ($error->getPrevious()) {
+            error_log((string) $error);
+        }
         $notice = ['error', $error->getMessage()];
+    } catch (PDOException $error) {
+        error_log((string) $error);
+        $sqliteCode = ((int) ($error->errorInfo[1] ?? 0)) & 0xff;
+        $notice = ['error', match ($sqliteCode) {
+            5, 6 => 'SQLite đang được cập nhật. Vui lòng thử lại sau.',
+            8, 10, 13, 14 => 'SQLite không ghi được dữ liệu. Hãy kiểm tra quyền ghi của PHP với thư mục storage, tệp SQLite và dung lượng trên host.',
+            default => 'Không thể lưu vào SQLite. Hãy kiểm tra nhật ký lỗi PHP trên host.',
+        }];
     } catch (Throwable $error) {
         error_log((string) $error);
         $notice = ['error', 'Không thể lưu thay đổi lúc này. Vui lòng thử lại.'];
