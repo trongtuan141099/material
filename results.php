@@ -13,7 +13,7 @@ $tableFields = ['lot' => FIELDS['lot'], 'viscosity' => FIELDS['viscosity']] + FI
             <p><?= h($formattedTotal) ?> dòng<?php if ($keyword !== ''): ?> cho <strong>“<?= h($keyword) ?>”</strong> <a href="<?= h(pageUrl($showUsed)) ?>" data-results-link>Xóa bộ lọc</a><?php endif; ?></p>
         </div>
         <div class="results-actions">
-            <a class="button button-outline" href="<?= h(pageUrl($context + ['export' => '1'])) ?>" download><?= icon('download') ?> Tải Excel</a>
+            <a class="button button-outline" href="./download.php<?= h(pageUrl(['file' => 'data'] + $context)) ?>"><?= icon('download') ?> Tải Excel</a>
             <details class="results-options">
                 <summary class="button button-outline">Tùy chọn</summary>
                 <div class="options-panel">

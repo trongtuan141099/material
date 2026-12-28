@@ -47,8 +47,10 @@ $showUsed = ['used' => $includeUsed ? '1' : ''];
 $context = ['q' => $keyword, 'exact' => $exact ? '1' : ''] + $showUsed;
 $fragment = queryText('fragment') === '1';
 
-if ($_SERVER['REQUEST_METHOD'] === 'GET' && queryText('template') === '1') {
-    sendWorkbook([], 'mau-nhap-do-nhot-nvl.xlsx');
+if ($_SERVER['REQUEST_METHOD'] === 'GET' && (queryText('template') === '1' || queryText('export') === '1')) {
+    $template = queryText('template') === '1';
+    $downloadParams = $template ? ['file' => 'template'] : ['file' => 'data'] + $context;
+    header('Location: ./download.php' . pageUrl($downloadParams), true, 302);
     exit;
 }
 
@@ -154,13 +156,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 [$where, $params] = materialFilter($keyword, $exact, $includeUsed);
 $columns = implode(', ', array_keys(FIELDS));
 $order = 'ORDER BY rowid DESC';
-
-if (queryText('export') === '1') {
-    $statement = $db->prepare("SELECT $columns FROM materials $where $order");
-    $statement->execute($params);
-    sendWorkbook($statement);
-    exit;
-}
 
 $statement = $db->prepare("SELECT COUNT(*) FROM materials $where");
 $statement->execute($params);
@@ -284,8 +279,8 @@ if ($fragment) {
                 <summary>Nhập từ Excel</summary>
                 <p>Điền dữ liệu dưới hàng tiêu đề của file mẫu.</p>
                 <div class="excel-downloads">
-                    <a class="button button-outline" href="?template=1" download><?= icon('download') ?> Tải file mẫu Excel</a>
-                    <a class="button button-outline" href="?export=1" download><?= icon('download') ?> Tải dữ liệu Excel</a>
+                    <a class="button button-outline" href="./download.php?file=template"><?= icon('download') ?> Tải file mẫu Excel</a>
+                    <a class="button button-outline" href="./download.php?file=data"><?= icon('download') ?> Tải dữ liệu Excel</a>
                 </div>
                 <form action="./" method="post" enctype="multipart/form-data" class="import-form">
                     <input type="hidden" name="csrf" value="<?= h($csrf) ?>">

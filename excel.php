@@ -200,7 +200,7 @@ function readMaterialSheet(SimpleXMLElement $sheet, array $strings, array $style
 
 function sendWorkbook(iterable $rows, string $filename = 'do-nhot-nvl.xlsx'): void
 {
-    $file = tempnam(sys_get_temp_dir(), 'viscosity_');
+    $file = @tempnam(sys_get_temp_dir(), 'viscosity_');
     if ($file === false) {
         throw new RuntimeException('Cannot create export file.');
     }
@@ -232,13 +232,23 @@ function sendWorkbook(iterable $rows, string $filename = 'do-nhot-nvl.xlsx'): vo
         }
         $sheet->endDocument();
         $zip->addFromString('xl/worksheets/sheet1.xml', $sheet->outputMemory());
-        if (!$zip->close()) {
+        if (!@$zip->close()) {
             throw new RuntimeException('Cannot save Excel archive.');
+        }
+        $download = @fopen($file, 'rb');
+        if ($download === false) {
+            throw new RuntimeException('Cannot read the Excel archive.');
+        }
+        $size = fstat($download)['size'] ?? 0;
+        if ($size === 0) {
+            fclose($download);
+            throw new RuntimeException('The Excel archive is empty.');
         }
         header('Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
         header('Content-Disposition: attachment; filename="' . $filename . '"');
-        header('Content-Length: ' . filesize($file));
-        readfile($file);
+        header('Content-Length: ' . $size);
+        fpassthru($download);
+        fclose($download);
     } finally {
         unlink($file);
     }
