@@ -11,7 +11,7 @@ const FIELDS = [
 ];
 
 const LEGACY_FIELDS = [
-    'received' => 'Ngày nhập kho',
+    'received' => 'Ngày nhập kho', 
     'category' => 'Chủng loại',
     'code' => 'MÃ LINH KIỆN',
     'lot' => 'LOT NO',
